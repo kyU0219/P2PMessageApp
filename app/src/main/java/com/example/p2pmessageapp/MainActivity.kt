@@ -6,62 +6,114 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Column // ★正しいColumnはこれ
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.p2pmessageapp.data.ConnectionManager
 import com.example.p2pmessageapp.model.UserProfileFlags
+import com.example.p2pmessageapp.ui.MessageViewModel
 
+
+
+data class ReceivedMessage(
+    val content: String,
+    val showDetails: Boolean, // 相手が「見せてOK」かつ自分が「見たい」のときだけ true
+    val senderAttributes: String // 相手の属性（"20代・学生・A型" など）
+)
 class MainActivity : ComponentActivity() {
 
-    // 1. 通信管理クラスを保持する変数（後で初期化するので lateinit）
     private lateinit var connectionManager: ConnectionManager
+    private val viewModel: MessageViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // 2. 自分のプロフィール（Flags）を仮作成
-        // ここでは「男性(0), 20歳, A型(0), 学生(0), 返信可(true), 興味(1)」としています
         val myFlags = UserProfileFlags(
-            gender = 0,
-            age = 20,
-            bloodType = 0,
-            occupation = 0,
-            replyOk = true,
-            interests = 1
+            gender = 0, age = 20, bloodType = 0, occupation = 0, replyOk = true, interests = 1,
+            showMyInfo = true, seeOpponentInfo = true
         )
 
         // 3. ConnectionManager の準備
-        connectionManager = ConnectionManager(this, myFlags)
+        connectionManager = ConnectionManager(
+            this,
+            myFlags,
+            { viewModel.incrementEncounterCount() }, // 人数カウント用
+            { content, showDetails, attr -> // ★ 引数が3つ届くようになる
+                viewModel.addMessage(content, showDetails, attr)
+            }// メッセージ受信用
+        )
 
-        // 4. 権限リクエストの準備
         val permissions = getRequiredPermissions()
         val requestPermissionLauncher = registerForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions()
         ) { results ->
-            // 全ての権限が許可されたら通信を開始！
             if (results.values.all { it }) {
                 startP2PCommunication()
             }
         }
-
-        // 5. 権限をリクエストして画面を表示
         requestPermissionLauncher.launch(permissions)
 
         setContent {
-            // UIは後で作り込むので、今はとりあえずテキストだけ
-            Text(text = "P2P通信 待機中...\n(周りの端末を探しています)")
+            val count by viewModel.encounterCount.collectAsState()
+            val messages by viewModel.receivedMessages.collectAsState()
+
+            Column(
+                modifier = Modifier.fillMaxSize().padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(text = "すれ違い人数: $count 人", fontSize = 24.sp)
+                Spacer(modifier = Modifier.height(20.dp))
+                Text(text = "--- 届いたメッセージ ---", fontSize = 16.sp)
+
+                // メッセージリストを表示
+                messages.forEach { msg ->
+                    Column(
+                        modifier = Modifier
+                            .padding(8.dp)
+                            .fillMaxWidth()
+                    ) {
+                        // 1. メッセージ本文を表示
+                        Text(text = msg.content, fontSize = 18.sp)
+
+                        // 2. ★ 判定ロジック：属性を表示するかどうか
+                        if (msg.showDetails) {
+                            Text(
+                                text = "相手の属性: ${msg.senderAttributes}",
+                                fontSize = 12.sp,
+                                color = androidx.compose.ui.graphics.Color.Gray
+                            )
+                        } else {
+                            Text(
+                                text = "相手の属性: 非公開ユーザー",
+                                fontSize = 12.sp,
+                                color = androidx.compose.ui.graphics.Color.LightGray
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                    }
+                }
+            }
         }
     }
 
-    // 通信を開始する関数
     private fun startP2PCommunication() {
         connectionManager.startAdvertising()
         connectionManager.startDiscovery()
     }
 
-    // Androidのバージョンに応じて必要な権限をリストアップする関数
     private fun getRequiredPermissions(): Array<String> {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // Android 12以上
             arrayOf(
                 Manifest.permission.BLUETOOTH_SCAN,
                 Manifest.permission.BLUETOOTH_ADVERTISE,
@@ -70,7 +122,6 @@ class MainActivity : ComponentActivity() {
                 Manifest.permission.NEARBY_WIFI_DEVICES
             )
         } else {
-            // Android 11以下
             arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
         }
     }

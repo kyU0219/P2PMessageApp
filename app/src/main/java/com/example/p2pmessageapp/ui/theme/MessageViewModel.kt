@@ -1,34 +1,30 @@
 package com.example.p2pmessageapp.ui
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.viewModelScope
-import com.example.p2pmessageapp.data.MessageDao
-import com.example.p2pmessageapp.data.MessageEntity
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
-class MessageViewModel(private val messageDao: MessageDao) : ViewModel() {
+data class ReceivedMessage(
+    val content: String,
+    val showDetails: Boolean,
+    val senderAttributes: String
+)
+class MessageViewModel : ViewModel() {
+    private val _encounterCount = MutableStateFlow(0)
+    val encounterCount: StateFlow<Int> = _encounterCount.asStateFlow()
 
-    // 全メッセージをリアルタイム監視するFlow
-    val allMessages: Flow<List<MessageEntity>> = messageDao.getAllMessages()
+    private val _receivedMessages = MutableStateFlow<List<ReceivedMessage>>(emptyList())
+    val receivedMessages: StateFlow<List<ReceivedMessage>> = _receivedMessages.asStateFlow()
 
-    // メッセージの挿入（バケツリレー受信時などに使用）
-    fun insertMessage(message: MessageEntity) {
-        viewModelScope.launch {
-            messageDao.insertMessage(message)
-            messageDao.deleteOldMessages() // ここで古いメッセージを自動削除
-        }
+    // メソッド名を「incrementEncounterCount」に統一
+    fun incrementEncounterCount() {
+        _encounterCount.value += 1
     }
-}
 
-// ViewModelを作成するためのFactory
-class MessageViewModelFactory(private val messageDao: MessageDao) : ViewModelProvider.Factory {
-    override fun <T : ViewModel> create(modelClass: Class<T>): T {
-        if (modelClass.isAssignableFrom(MessageViewModel::class.java)) {
-            @Suppress("UNCHECKED_CAST")
-            return MessageViewModel(messageDao) as T
-        }
-        throw IllegalArgumentException("Unknown ViewModel class")
+    // 引数を3つ受け取るように修正
+    fun addMessage(content: String, showDetails: Boolean, attrs: String) {
+        val newMessage = ReceivedMessage(content, showDetails, attrs)
+        _receivedMessages.value = listOf(newMessage) + _receivedMessages.value
     }
 }

@@ -11,6 +11,8 @@ data class UserProfileFlags(
     val replyOk: Boolean, // 返信可否: 1bit
     val interests: Int,   // 興味: 5bit
     val isEmergency: Boolean = false, // 災害フラグ: 1bit
+    val showMyInfo: Boolean = true,
+    val seeOpponentInfo: Boolean = true,
     val reserved: Int = 0 // 予備
 ) {
 

@@ -8,52 +8,41 @@ import kotlin.text.Charsets
 
 class ConnectionManager(
     private val context: Context,
-    private val myFlags: UserProfileFlags // userNicknameの代わりに自分の属性を保持
+    private val myFlags: UserProfileFlags,
+    private val onEncounterDetected: () -> Unit,
+    // 引数は (内容, 表示フラグ, 属性文字列) の3つ
+    private val onMessageReceived: (String, Boolean, String) -> Unit
 ) {
-
     private val connectionsClient = Nearby.getConnectionsClient(context)
-
-    // 【警告修正】プライベートな変数は小文字のcamelCaseで書くのがKotlin流
     private val strategy = Strategy.P2P_CLUSTER
     private val serviceId = "com.example.p2pmessageapp.SERVICE_ID"
 
     private val discoveredEndpointsInSession = mutableSetOf<String>()
+    // 相手の情報を一時的にメモしておく場所
+    private val opponentInfoMap = mutableMapOf<String, UserProfileFlags>()
 
-    /**
-     * 周囲の端末を探す（Discovery）時のイベントハンドラ
-     */
     private val endpointDiscoveryCallback = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
-            // 1. カウント処理
             if (!discoveredEndpointsInSession.contains(endpointId)) {
                 discoveredEndpointsInSession.add(endpointId)
-                println("新規すれ違い！ ID: $endpointId")
+                onEncounterDetected()
             }
 
-            // 2. 属性復元
-            val receivedBytes = info.endpointName.toByteArray(Charsets.UTF_8)
-            val opponentFlags = UserProfileFlags.fromEndpointInfo(receivedBytes)
+            // 1. 発見した瞬間に属性を復元してメモする
+            val opponentFlags = UserProfileFlags.fromEndpointInfo(info.endpointName.toByteArray(Charsets.UTF_8))
+            opponentInfoMap[endpointId] = opponentFlags
 
-            // 3. マッチング判定（自分と同じ属性かどうか）
             if (isCriteriaMet(opponentFlags)) {
-                connectionsClient.requestConnection(
-                    "User",
-                    endpointId,
-                    connectionLifecycleCallback
-                )
+                connectionsClient.requestConnection("User", endpointId, connectionLifecycleCallback)
             }
         }
 
-        override fun onEndpointLost(endpointId: String) {}
+        override fun onEndpointLost(endpointId: String) {
+            opponentInfoMap.remove(endpointId) // 見失ったらメモを消す
+        }
     }
 
-    private fun isCriteriaMet(opponent: UserProfileFlags): Boolean {
-        if (opponent.isEmergency) return true
-        return opponent.age == myFlags.age &&
-                opponent.gender == myFlags.gender &&
-                opponent.occupation == myFlags.occupation &&
-                opponent.interests == myFlags.interests
-    }
+    private fun isCriteriaMet(opponent: UserProfileFlags): Boolean = true
 
     private val connectionLifecycleCallback = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(endpointId: String, info: ConnectionInfo) {
@@ -63,39 +52,48 @@ class ConnectionManager(
         override fun onConnectionResult(endpointId: String, result: ConnectionResolution) {
             if (result.status.isSuccess) {
                 println("接続成功: $endpointId")
+                // ★ ここでの表示処理（onMessageReceived）は不要です。
+                // メッセージは下の payloadCallback で「実際に届いた時」に処理します。
+
+                // 接続できたら挨拶を送る
+                sendMessage(endpointId, "こんにちは！私は ${myFlags.age} 歳のユーザーです。")
             }
         }
 
-        override fun onDisconnected(endpointId: String) {}
+        override fun onDisconnected(endpointId: String) {
+            println("切断されました: $endpointId")
+        }
     }
 
     private val payloadCallback = object : PayloadCallback() {
         override fun onPayloadReceived(endpointId: String, payload: Payload) {
-            // 受信処理は後ほどRoomと連携
+            val bytes = payload.asBytes() ?: return
+            val content = String(bytes, Charsets.UTF_8)
+
+            // 2. ★ メモしておいた相手の属性を取り出す
+            val opponent = opponentInfoMap[endpointId] ?: return
+
+            // 3. ★ 相互合意ロジック
+            val shouldShowDetails = opponent.showMyInfo && myFlags.seeOpponentInfo
+            val attrString = "${opponent.age}歳・属性一致"
+
+            // 4. ★ 3つの引数を渡して ViewModel へ報告
+            onMessageReceived(content, shouldShowDetails, attrString)
         }
 
         override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) {}
     }
 
+    // --- 以降 startAdvertising, startDiscovery, sendMessage は変更なし ---
     fun startAdvertising() {
         val options = AdvertisingOptions.Builder().setStrategy(strategy).build()
         val myInfoString = String(myFlags.toEndpointInfo(), Charsets.UTF_8)
-
-        connectionsClient.startAdvertising(
-            myInfoString,
-            serviceId,
-            connectionLifecycleCallback,
-            options
-        )
+        connectionsClient.startAdvertising(myInfoString, serviceId, connectionLifecycleCallback, options)
     }
 
     fun startDiscovery() {
         val options = DiscoveryOptions.Builder().setStrategy(strategy).build()
-        connectionsClient.startDiscovery(
-            serviceId,
-            endpointDiscoveryCallback,
-            options
-        )
+        connectionsClient.startDiscovery(serviceId, endpointDiscoveryCallback, options)
     }
 
     fun sendMessage(endpointId: String, messageText: String) {
